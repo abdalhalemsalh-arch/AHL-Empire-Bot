@@ -1,256 +1,181 @@
+
 const {
   Client,
   GatewayIntentBits,
-  REST,
-  Routes,
-  SlashCommandBuilder,
   ChannelType,
-  PermissionFlagsBits,
-  EmbedBuilder
+  PermissionsBitField,
 } = require("discord.js");
 
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds]
+  intents: [GatewayIntentBits.Guilds],
 });
 
 const TOKEN = process.env.DISCORD_TOKEN;
-const CLIENT_ID = process.env.CLIENT_ID;
 const GUILD_ID = process.env.GUILD_ID;
 
-const roles = [
-  { name: "👑 Emperor", color: 0xF1C40F },
-  { name: "⚔️ Officers", color: 0xE74C3C },
-  { name: "🛡️ Elite", color: 0x3498DB },
-  { name: "❄️ Members", color: 0x1ABC9C },
-  { name: "🆕 Recruits", color: 0x95A5A6 }
-];
+if (!TOKEN || !GUILD_ID) {
+  console.error("Missing DISCORD_TOKEN or GUILD_ID");
+  process.exit(1);
+}
 
-const sections = [
-  {
-    name: "📌 INFORMATION",
-    channels: [
-      ["📢・announcements", "text", true],
-      ["📜・rules", "text", true],
-      ["👋・welcome", "text"],
-      ["ℹ️・alliance-info", "text"]
-    ]
-  },
-  {
-    name: "💬 GENERAL CHAT",
-    channels: [
-      ["💬・general-chat", "text"],
-      ["🎮・game-chat", "text"],
-      ["🖼️・media", "text"],
-      ["🌐・off-topic", "text"]
-    ]
-  },
-  {
-    name: "⚔️ WAR ROOM",
-    channels: [
-      ["🗺️・war-plans", "text"],
-      ["🐻・bear-trap", "text"],
-      ["🔥・crazy-joe", "text"],
-      ["📅・events", "text"],
-      ["🏆・battle-reports", "text"]
-    ]
-  },
-  {
-    name: "🎖️ ALLIANCE MANAGEMENT",
-    private: true,
-    channels: [
-      ["🔒・officer-chat", "text"],
-      ["📊・member-activity", "text"],
-      ["📨・recruitment", "text"]
-    ]
-  },
-  {
-    name: "🔊 VOICE CHANNELS",
-    channels: [
-      ["🔊・general-voice", "voice"],
-      ["⚔️・events-room", "voice"]
-    ]
+async function createRole(guild, name) {
+  let role = guild.roles.cache.find(r => r.name === name);
+
+  if (!role) {
+    role = await guild.roles.create({
+      name,
+      permissions: [],
+      reason: "AHL Empire setup",
+    });
+    console.log("Created role:", name);
   }
-];
 
-const commands = [
-  new SlashCommandBuilder()
-    .setName("setup")
-    .setDescription("Create the AHL Empire server structure")
-    .setDefaultMemberPermissions(
-      PermissionFlagsBits.ManageGuild
-    ),
-  new SlashCommandBuilder()
-    .setName("help")
-    .setDescription("Show AHL Empire bot commands")
-].map(command => command.toJSON());
+  return role;
+}
+
+async function createCategory(guild, name, overwrites = []) {
+  let category = guild.channels.cache.find(
+    c => c.name === name && c.type === ChannelType.GuildCategory
+  );
+
+  if (!category) {
+    category = await guild.channels.create({
+      name,
+      type: ChannelType.GuildCategory,
+      permissionOverwrites: overwrites,
+    });
+    console.log("Created category:", name);
+  }
+
+  return category;
+}
+
+async function createChannel(guild, name, parent, type = ChannelType.GuildText) {
+  let channel = guild.channels.cache.find(
+    c => c.name === name && c.parentId === parent.id
+  );
+
+  if (!channel) {
+    channel = await guild.channels.create({
+      name,
+      type,
+      parent: parent.id,
+    });
+    console.log("Created channel:", name);
+  }
+
+  return channel;
+}
+
+async function setup() {
+  const guild = await client.guilds.fetch(GUILD_ID);
+  await guild.roles.fetch();
+  await guild.channels.fetch();
+
+  // Roles: lowest to highest
+  const recruits = await createRole(guild, "🆕 Recruits");
+  const members = await createRole(guild, "❄️ Members");
+  const elite = await createRole(guild, "🛡️ Elite");
+  const officers = await createRole(guild, "⚔️ Officers");
+  const emperor = await createRole(guild, "👑 Emperor");
+
+  const leaders = [officers, emperor];
+
+  const privateAccess = [
+    {
+      id: guild.roles.everyone.id,
+      deny: [PermissionsBitField.Flags.ViewChannel],
+    },
+    ...leaders.map(role => ({
+      id: role.id,
+      allow: [
+        PermissionsBitField.Flags.ViewChannel,
+        PermissionsBitField.Flags.SendMessages,
+        PermissionsBitField.Flags.ReadMessageHistory,
+        PermissionsBitField.Flags.Connect,
+        PermissionsBitField.Flags.Speak,
+      ],
+    })),
+  ];
+
+  // INFORMATION
+  const info = await createCategory(guild, "📌 INFORMATION");
+
+  const announcements = await createChannel(guild, "announcements", info);
+  await announcements.permissionOverwrites.edit(guild.roles.everyone, {
+    ViewChannel: true,
+    SendMessages: false,
+    ReadMessageHistory: true,
+  });
+
+  for (const name of ["rules", "welcome", "alliance-info"]) {
+    await createChannel(guild, name, info);
+  }
+
+  // GENERAL CHAT
+  const general = await createCategory(guild, "💬 GENERAL CHAT");
+
+  for (const name of ["general-chat", "game-chat", "media", "off-topic"]) {
+    await createChannel(guild, name, general);
+  }
+
+  // WAR ROOM
+  const war = await createCategory(guild, "⚔️ WAR ROOM");
+
+  for (const name of [
+    "war-plans",
+    "bear-trap",
+    "crazy-joe",
+    "events",
+    "battle-reports",
+  ]) {
+    await createChannel(guild, name, war);
+  }
+
+  // ALLIANCE MANAGEMENT
+  const management = await createCategory(
+    guild,
+    "🎖️ ALLIANCE MANAGEMENT",
+    privateAccess
+  );
+
+  for (const name of ["officer-chat", "member-activity", "recruitment"]) {
+    await createChannel(guild, name, management);
+  }
+
+  // VOICE CHANNELS
+  const voice = await createCategory(guild, "🔊 VOICE CHANNELS");
+
+  await createChannel(guild, "general-voice", voice, ChannelType.GuildVoice);
+  await createChannel(guild, "events-room", voice, ChannelType.GuildVoice);
+  await createChannel(guild, "leaders-room", voice, ChannelType.GuildVoice);
+
+  // Protect leaders room
+  const leadersRoom = guild.channels.cache.find(
+    c => c.name === "leaders-room" && c.parentId === voice.id
+  );
+
+  await leadersRoom.permissionOverwrites.set(privateAccess);
+
+  console.log("AHL EMPIRE SETUP COMPLETED!");
+}
 
 client.once("ready", async () => {
   console.log(`Logged in as ${client.user.tag}`);
 
-  const rest = new REST({ version: "10" }).setToken(TOKEN);
-
   try {
-    await rest.put(
-      Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID),
-      { body: commands }
-    );
-    console.log("Commands registered successfully!");
+    await setup();
+    console.log("Bot finished. Shutting down.");
+    client.destroy();
+    process.exit(0);
   } catch (error) {
-    console.error("Command registration error:", error);
+    console.error("Setup failed:", error);
+    client.destroy();
+    process.exit(1);
   }
 });
 
-client.on("interactionCreate", async interaction => {
-  if (!interaction.isChatInputCommand()) return;
-
-  if (interaction.commandName === "help") {
-    return interaction.reply({
-      embeds: [
-        new EmbedBuilder()
-          .setColor(0x3498DB)
-          .setTitle("👑 AHL Empire Bot")
-          .setDescription(
-            "**/setup** - Create server categories, channels and roles.\n" +
-            "**/help** - Show bot commands."
-          )
-      ],
-      ephemeral: true
-    });
-  }
-
-  if (interaction.commandName === "setup") {
-    await interaction.deferReply({ ephemeral: true });
-
-    try {
-      const guild = interaction.guild;
-
-      if (!guild.members.me.permissions.has([
-        PermissionFlagsBits.ManageChannels,
-        PermissionFlagsBits.ManageRoles
-      ])) {
-        return interaction.editReply(
-          "❌ The bot needs Manage Channels and Manage Roles permissions."
-        );
-      }
-
-      const everyone = guild.roles.everyone;
-
-      const createdRoles = {};
-
-      for (const roleData of roles) {
-        let role = guild.roles.cache.find(
-          r => r.name === roleData.name
-        );
-
-        if (!role) {
-          role = await guild.roles.create({
-            name: roleData.name,
-            color: roleData.color,
-            reason: "AHL Empire setup"
-          });
-        }
-
-        createdRoles[roleData.name] = role;
-      }
-
-      const emperor = createdRoles["👑 Emperor"];
-      const officers = createdRoles["⚔️ Officers"];
-
-      for (const section of sections) {
-        let category = guild.channels.cache.find(
-          c => c.type === ChannelType.GuildCategory &&
-               c.name === section.name
-        );
-
-        const overwrites = [
-          {
-            id: everyone.id,
-            deny: section.private
-              ? [PermissionFlagsBits.ViewChannel]
-              : []
-          }
-        ];
-
-        if (section.private) {
-          overwrites.push(
-            {
-              id: emperor.id,
-              allow: [PermissionFlagsBits.ViewChannel,
-                      PermissionFlagsBits.SendMessages]
-            },
-            {
-              id: officers.id,
-              allow: [PermissionFlagsBits.ViewChannel,
-                      PermissionFlagsBits.SendMessages]
-            }
-          );
-        }
-
-        if (!category) {
-          category = await guild.channels.create({
-            name: section.name,
-            type: ChannelType.GuildCategory,
-            permissionOverwrites: overwrites
-          });
-        }
-
-        for (const [name, type, readOnly] of section.channels) {
-          const exists = guild.channels.cache.find(
-            c => c.name === name &&
-                 c.parentId === category.id
-          );
-
-          if (exists) continue;
-
-          const channelOverwrites = [...overwrites];
-
-          if (readOnly) {
-            channelOverwrites.push({
-              id: everyone.id,
-              allow: [
-                PermissionFlagsBits.ViewChannel,
-                PermissionFlagsBits.ReadMessageHistory
-              ],
-              deny: [PermissionFlagsBits.SendMessages]
-            });
-
-            channelOverwrites.push({
-              id: officers.id,
-              allow: [PermissionFlagsBits.SendMessages]
-            });
-            channelOverwrites.push({
-              id: emperor.id,
-              allow: [PermissionFlagsBits.SendMessages]
-            });
-          }
-
-          await guild.channels.create({
-            name,
-            type: type === "voice"
-              ? ChannelType.GuildVoice
-              : ChannelType.GuildText,
-            parent: category.id,
-            permissionOverwrites: channelOverwrites
-          });
-        }
-      }
-
-      await interaction.editReply(
-        "👑 AHL Empire setup completed successfully!"
-      );
-
-    } catch (error) {
-      console.error(error);
-      await interaction.editReply(
-        "❌ Setup failed. Check bot permissions and try again."
-      );
-    }
-  }
-});
-
-if (!TOKEN || !CLIENT_ID || !GUILD_ID) {
-  console.error("Missing environment variables!");
+client.login(TOKEN).catch(error => {
+  console.error("Login failed:", error);
   process.exit(1);
-}
-
-client.login(TOKEN);
+});
